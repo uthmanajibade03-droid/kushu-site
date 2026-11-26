@@ -132,6 +132,13 @@ function draw() {
     name.append(el('small', 'answers', locked + off));
     row.append(el('span', 'av', initial(p.email)), name);
     if (p.request) row.append(el('span', 'tag', 'Waiting'));
+    // Founder: given or taken back here (admin_set_founder). An admin has everything already.
+    if (p.plan !== 'admin') {
+      const btn = el('button', 'link-btn', p.plan === 'founder' ? 'Remove founder' : 'Make founder');
+      btn.type = 'button';
+      btn.addEventListener('click', () => setFounder(p, p.plan !== 'founder', btn));
+      row.append(btn);
+    }
     list.append(row);
   }
   if (!list.children.length) list.append(el('p', 'empty', 'Nobody matches.'));
@@ -151,6 +158,19 @@ async function unlock(p, btn) {
     problem('');
     alert(`Done. Mast on ${p.email}’s devices lets them out within a few seconds (it needs Mast 0.1.78 or later).`);
   }
+  await load();
+}
+
+async function setFounder(p, on, btn) {
+  if (!confirm(on ? `Make ${p.email} a founder? They get the founder features, free.` : `Remove founder from ${p.email}?`)) return;
+  btn.disabled = true;
+  const { data, error } = await db.rpc('admin_set_founder', { person: p.user_id, founder: on });
+  if (error || (data !== 'founder' && data !== 'removed')) {
+    problem(error ? 'Couldn’t change it. Try again.' : `Not changed (${data}).`);
+    btn.disabled = false;
+    return;
+  }
+  problem('');
   await load();
 }
 

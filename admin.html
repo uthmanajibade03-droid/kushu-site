@@ -64,6 +64,8 @@
   /* everyone */
   .person { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-top: 1px solid var(--line); }
   .person:first-child { border-top: 0; }
+  .link-btn { flex: none; border: 0; background: none; padding: 6px 0; color: var(--accent); font: 600 13px var(--font); cursor: pointer; }
+  .link-btn:disabled { opacity: .4; }
   .csv { display: block; margin: 0 0 10px auto; border: 0; background: none; color: var(--warm); font: 600 14px var(--font); cursor: pointer; }
   .person .answers { display: block; margin-top: 2px; color: var(--soft); font-size: 13px; }
   .av { width: 38px; height: 38px; border-radius: 50%; background: #E8F0EE; color: var(--accent); display: grid; place-items: center; font: 600 15px var(--font); flex: none; }
