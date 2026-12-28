@@ -15,8 +15,8 @@ const SUPABASE_ANON_KEY =
 const $ = (id) => document.getElementById(id);
 // Never inside another site's frame.
 if (window.top !== window.self) { document.documentElement.textContent = ''; throw new Error('framed'); }
-// Signed in for this tab only, with the safer sign-in flow: closing the tab signs you out.
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { storage: window.sessionStorage, flowType: 'pkce' } });
+// Signed in for this tab only: closing the tab signs you out.
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { storage: window.sessionStorage, detectSessionInUrl: false } });
 // Fifteen minutes with nothing touched: signed out.
 const IDLE_MS = 15 * 60_000;
 let touched = Date.now();
@@ -27,6 +27,9 @@ setInterval(async () => {
   location.reload();
 }, 30_000);
 let people = [];
+
+/** Face accounts have no email to show: the start of their account id instead. */
+const who = (p) => (p.email && !p.email.endsWith('@face.usemastapp.com') ? p.email : `Account ${String(p.user_id || '').slice(0, 8)}`);
 
 function show(...ids) {
   for (const id of ['signin', 'list']) $(id).hidden = !ids.includes(id);
@@ -87,8 +90,8 @@ function draw() {
       const card = el('div', 'ask');
       const top = el('div', 'top');
       const name = el('div', 'name');
-      name.append(el('b', '', p.email || '(no email)'), el('small', '', `${p.request_method === 'support' ? 'Asked support' : 'Asked a friend'} · ${when(p.asked_at)}`));
-      top.append(el('span', 'av', initial(p.email)), name);
+      name.append(el('b', '', who(p)), el('small', '', `${p.request_method === 'support' ? 'Asked support' : 'Asked a friend'} · ${when(p.asked_at)}`));
+      top.append(el('span', 'av', initial(who(p))), name);
       const lock = el('div', 'lock');
       lock.append(el('b', '', p.lock_name), el('small', '', `until ${clock(p.lock_until)}${p.minutes ? ` · asks ${p.minutes} min` : ''}`));
       card.append(top, lock);
@@ -122,15 +125,15 @@ function draw() {
     return;
   }
   const q = $('find').value.trim().toLowerCase();
-  for (const p of people.filter((x) => !q || (x.email || '').toLowerCase().includes(q))) {
+  for (const p of people.filter((x) => !q || who(x).toLowerCase().includes(q) || String(x.user_id || '').startsWith(q))) {
     const row = el('div', 'person');
     const name = el('div', 'name');
-    name.append(el('b', '', p.email || '(no email)'), el('small', '', `Joined ${when(p.joined)} · last in ${when(p.last_seen)}`));
+    name.append(el('b', '', who(p)), el('small', '', `Joined ${when(p.joined)} · last in ${when(p.last_seen)}`));
     // When a lock last started on their computer, and Screen Time switched off on their phone this week.
     const locked = p.last_locked ? `Last locked ${when(p.last_locked)} (${p.last_locked_name})` : 'Not locked yet';
     const off = p.screen_time_off_week ? ` · Screen Time off ${p.screen_time_off_week}× this week` : '';
     name.append(el('small', 'answers', locked + off));
-    row.append(el('span', 'av', initial(p.email)), name);
+    row.append(el('span', 'av', initial(who(p))), name);
     if (p.request) row.append(el('span', 'tag', 'Waiting'));
     // Founder: given or taken back here (admin_set_founder). An admin has everything already.
     if (p.plan !== 'admin') {
@@ -146,7 +149,7 @@ function draw() {
 
 async function unlock(p, btn) {
   const what = p.request ? `${p.lock_name} (until ${clock(p.lock_until)})` : 'whatever lock is on for them now';
-  if (!confirm(`Let ${p.email} out of ${what}?`)) return;
+  if (!confirm(`Let ${who(p)} out of ${what}?`)) return;
   btn.disabled = true;
   const { data, error } = p.request
     ? await db.rpc('admin_unlock', { request: p.request })
@@ -156,13 +159,13 @@ async function unlock(p, btn) {
     btn.disabled = false;
   } else if (!p.request) {
     problem('');
-    alert(`Done. Mast on ${p.email}’s devices lets them out within a few seconds (it needs Mast 0.1.78 or later).`);
+    alert(`Done. Mast on ${who(p)}’s devices lets them out within a few seconds (it needs Mast 0.1.78 or later).`);
   }
   await load();
 }
 
 async function setFounder(p, on, btn) {
-  if (!confirm(on ? `Make ${p.email} a founder? They get the founder features, free.` : `Remove founder from ${p.email}?`)) return;
+  if (!confirm(on ? `Make ${who(p)} a founder? They get the founder features, free.` : `Remove founder from ${who(p)}?`)) return;
   btn.disabled = true;
   const { data, error } = await db.rpc('admin_set_founder', { person: p.user_id, founder: on });
   if (error || (data !== 'founder' && data !== 'removed')) {
@@ -174,11 +177,8 @@ async function setFounder(p, on, btn) {
   await load();
 }
 
-// Admins sign in with Google, as in the apps; it comes back here signed in.
-$('google').addEventListener('click', async () => {
-  const { error } = await db.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
-  if (error) problem('Couldn’t open Google sign-in. Try again.');
-});
+// Admins sign in with their face, as in the apps: the face page comes back here with a one-time sign-in.
+$('face').addEventListener('click', () => { location.href = 'face/?app=admin'; });
 
 $('find').addEventListener('input', draw);
 $('tab-waiting').addEventListener('click', () => { tab = 'waiting'; draw(); });
@@ -204,10 +204,16 @@ $('signed-in').addEventListener('click', async () => {
 });
 
 (async () => {
+  const handed = new URLSearchParams(location.hash.slice(1)).get('token_hash');
+  if (handed) {
+    history.replaceState(null, '', location.pathname);
+    const { error } = await db.auth.verifyOtp({ token_hash: handed, type: 'magiclink' });
+    if (error) problem('That took too long. Sign in again.');
+  }
   const { data } = await db.auth.getSession();
   if (data.session) {
     $('signed-in').hidden = false;
-    $('signed-in').textContent = data.session.user.email;
+    $('signed-in').textContent = who({ email: data.session.user.email, user_id: data.session.user.id });
     await load();
   } else show('signin');
   // A new ask shows up by itself.

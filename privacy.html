@@ -27,7 +27,7 @@
 <main class="page legal">
   <p class="eyebrow">Privacy</p>
   <h1>What Mast keeps.</h1>
-  <p class="legal-updated">Last updated 5 November 2026</p>
+  <p class="legal-updated">Last updated 27 December 2026</p>
 
   <p class="legal-lede">Mast locks your phone and computer at the times you set. To do that it keeps a few things.
     This page says what, where, and who sees them.</p>
@@ -41,18 +41,34 @@
       which apps they are. On Android the list stays on the phone.</li>
     <li><strong>Time in apps on your computer</strong>: which app is in front and for how long, kept up to 90 days.
       Mast also reads window titles there, to spot sites like YouTube during a to-do. None of this is sent.</li>
-    <li><strong>Your Google sign-in on the computer</strong>, if you connect Google Calendar there, encrypted by the
+    <li><strong>Your Google Calendar permission on the computer</strong>, if you connect Google Calendar there, encrypted by the
       computer’s operating system.</li>
     <li><strong>The content filter</strong>, a founder feature on the computer. While Instagram, X, Reddit or TikTok
       is in front, Mast looks at a picture of the window, on the computer, for nudity and faces. The pictures are not
       saved or sent. It keeps only the gender you gave it and which sites it has blocked, and until when.</li>
   </ul>
 
-  <h2>In your Mast account</h2>
-  <p>You sign in with Google or Apple. There is no password. Your account lets your phone and computer lock
-    together, so Mast keeps these on its servers:</p>
+  <h2 id="face">Signing in with your face</h2>
+  <p>You sign in to Mast with your face. There is no password and no email. Each person has one Mast account, and
+    your face is how Mast finds it on any phone or computer.</p>
   <ul>
-    <li><strong>Your account</strong>: your email address and the name your Google or Apple account gives.</li>
+    <li><strong>What happens on your device.</strong> The camera looks at your face while you turn your head, so a
+      photo can’t be used. Your device turns your face into a face print: 128 numbers. The picture never leaves
+      your device and is not kept.</li>
+    <li><strong>What Mast keeps.</strong> Only the face print, on Mast’s servers, with your account. It can’t be turned
+      back into a picture of you.</li>
+    <li><strong>What it’s used for.</strong> Only to sign you in, and to keep each person to one account. It is never
+      sold, never shared, never used for ads, and never used to recognise you anywhere else.</li>
+    <li><strong>How long.</strong> Until you delete your account, when it is deleted with it.</li>
+    <li><strong>Your choice.</strong> Mast asks before the camera turns on. If you don’t want to use your face, don’t
+      create an account.</li>
+  </ul>
+
+  <h2>In your Mast account</h2>
+  <p>Your account lets your phone and computer lock together, so Mast keeps these on its servers:</p>
+  <ul>
+    <li><strong>Your account</strong>: the first name you give, and your face print (see above). Accounts made
+      before face sign-in also keep the email address they signed in with.</li>
     <li><strong>Your devices</strong>: a name for each (on a computer, the computer’s own name), phone or computer,
       the platform, and when it was last seen.</li>
     <li><strong>Your locks</strong>: prayer, bedtime, your own locks and quick locks, calendar settings, how each eases
@@ -79,7 +95,7 @@
     own phone.</p>
   <p>When you ask to be let out, your friends see your name, the lock’s name, when it ends and any note you wrote, in
     their Mast app and by email. They answer in the app, confirming with Face ID or a fingerprint on their own phone;
-    Mast never receives their face or fingerprint. They also see how many friends have said yes.</p>
+    Mast never receives their Face ID or fingerprint. They also see how many friends have said yes.</p>
   <p>Your friends are emailed if Screen Time access is turned off, if your computer misses a lock, or if you use your
     weekly emergency.</p>
   <p>If you ask Mast support to let you out, the people who run Mast see your email, the lock, the minutes you asked
@@ -91,12 +107,9 @@
     Location is used for nothing else.</p>
 
   <h2 id="google">Google user data</h2>
-  <p>Mast uses Google in two ways: to sign you in, and, if you choose, to lock during events in your Google
-    Calendar.</p>
+  <p>Mast uses Google only if you choose to lock during events in your Google Calendar.</p>
   <p><strong>What Mast asks Google for.</strong></p>
   <ul>
-    <li><strong>Signing in</strong> (openid, email, profile): your Google account’s email address and name, to create
-      and sign in to your Mast account.</li>
     <li><strong>Google Calendar</strong>, only if you connect it, read-only:
       <code>calendar.calendarlist.readonly</code>, to show you your calendars so you can pick which ones lock, and
       <code>calendar.events.readonly</code>, to read the titles and times of events in those calendars.</li>
