@@ -8,7 +8,8 @@
  *   3. SFace (OpenCV Zoo, Apache-2.0) turns the face, lined up by those five points, into a print:
  *      128 numbers. The prints taken while looking ahead are averaged into the one sent.
  *
- * Needs onnxruntime-web loaded first (global `ort`) and the two models next to this file.
+ * Runs in face-worker.js, off the page's thread, so the video and the ring stay smooth while the
+ * models work. The models and onnxruntime-web (vendor/) sit next to this file.
  */
 
 const YUNET_SIZE = 640;
@@ -25,6 +26,8 @@ const MIN_SCORE = 0.8;
 // How far the nose sits from the middle of the eyes, in eye widths: past this counts as turned.
 const TURNED = 0.22;
 const AHEAD = 0.08;
+// Looks ahead to collect before turning: their prints are averaged into the one sent.
+const HOLD = 5;
 // Two prints of the same face through the check: at least this alike (cosine similarity).
 const SAME_FACE = 0.5;
 
@@ -40,14 +43,16 @@ export const SAY = {
 };
 
 let sessions = null;
+let ort = null;
 
 /** The two models, loaded once. `base` is where they are, ending in a slash. */
 export async function loadModels(base) {
   if (sessions) return sessions;
-  const ort = globalThis.ort;
+  ort = await import(base + 'vendor/ort.wasm.min.mjs');
   ort.env.wasm.wasmPaths = base + 'vendor/';
+  ort.env.wasm.numThreads = 1;
   ort.env.logLevel = 'error';
-  const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+  const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 };
   const [detect, print] = await Promise.all([ort.InferenceSession.create(base + 'yunet.onnx', opts), ort.InferenceSession.create(base + 'sface.onnx', opts)]);
   sessions = { detect, print };
   return sessions;
@@ -66,7 +71,7 @@ function tensorOf(ctx, w, h, bgr) {
     out[plane + i] = g;
     out[2 * plane + i] = bgr ? r : b;
   }
-  return new globalThis.ort.Tensor('float32', out, [1, 3, h, w]);
+  return new ort.Tensor('float32', out, [1, 3, h, w]);
 }
 
 /**
@@ -106,12 +111,20 @@ export async function findFace(source, sourceW, sourceH) {
   return best;
 }
 
-/** How far the head is turned: negative to the person's left, positive to their right (mirror view). */
+/**
+ * How far the head is turned, in eye widths: negative to the person's own left, positive to their right.
+ * The camera's picture is not mirrored (only the video shown is), so a turn to their own left moves the
+ * nose toward the picture's right. Measured along the line between the eyes, pointed at the picture's
+ * right whichever eye the model lists first.
+ */
 export function turnOf(points) {
-  const [eyeR, eyeL, nose] = points;
-  const midX = (eyeR[0] + eyeL[0]) / 2;
-  const eyes = Math.hypot(eyeL[0] - eyeR[0], eyeL[1] - eyeR[1]) || 1;
-  return (nose[0] - midX) / eyes;
+  const [a, b, nose] = points;
+  const flip = b[0] >= a[0] ? 1 : -1;
+  const ex = (b[0] - a[0]) * flip;
+  const ey = (b[1] - a[1]) * flip;
+  const nx = nose[0] - (a[0] + b[0]) / 2;
+  const ny = nose[1] - (a[1] + b[1]) / 2;
+  return -(nx * ex + ny * ey) / (ex * ex + ey * ey || 1);
 }
 
 /** The similarity (scale, turn, shift) that best moves `from` onto `to`: canvas transform numbers. */
@@ -162,69 +175,63 @@ export function alike(p, q) {
 
 /**
  * Where the check is, from one more look at the face: the step it's on, and whether this look moves it on.
- * Pure, so the order (ahead, left, right, back) can be tested without a camera.
+ * `held` is how many looks ahead are kept so far. Pure, so the order can be tested without a camera.
  */
-export function nextStep(step, turn) {
-  if (step === 'ahead' && Math.abs(turn) < AHEAD) return 'left';
+export function nextStep(step, turn, held) {
+  if (step === 'ahead' && held >= HOLD) return 'left';
   if (step === 'left' && turn < -TURNED) return 'right';
   if (step === 'right' && turn > TURNED) return 'back';
   if (step === 'back' && Math.abs(turn) < AHEAD) return 'done';
   return step;
 }
 
+/** How much of the check is done, 0 to 1, filling as the head turns so the ring moves with it. */
+export function progressOf(step, turn, held) {
+  const part = { find: 0, ahead: held / HOLD, left: -turn / TURNED, right: turn / TURNED, back: 0, done: 0 }[step] ?? 0;
+  const at = step === 'done' ? STEPS.length : Math.max(0, STEPS.indexOf(step));
+  return Math.min(1, (at + Math.min(1, Math.max(0, part))) / STEPS.length);
+}
+
 /**
- * Runs the check on a playing <video>: calls `onStep(step)` as it moves on, and resolves with the
- * averaged print once the person has looked ahead, turned both ways and looked ahead again.
- * `signal` (an AbortSignal) stops it.
+ * One face check, a frame at a time: `look(frame)` takes a picture (an ImageBitmap) and answers
+ * { step, say, progress }, and with step 'done' the print: the looks ahead averaged.
  */
-export async function runCheck(video, onStep, signal) {
-  let step = 'find';
-  onStep(step);
-  const kept = [];
-  let first = null;
-  let frame = 0;
-  while (!signal?.aborted) {
-    await new Promise((r) => requestAnimationFrame(r));
-    const face = await findFace(video, video.videoWidth, video.videoHeight);
-    if (!face) {
-      if (step !== 'find') {
-        // The face left the circle: start again, so a photo can't be swapped in halfway.
-        step = 'find';
-        kept.length = 0;
-        first = null;
-        onStep(step);
-      }
-      continue;
-    }
-    if (step === 'find') {
-      step = 'ahead';
-      onStep(step);
-    }
+export class Check {
+  constructor() {
+    this.step = 'find';
+    this.kept = [];
+    this.first = null;
+    this.frame = 0;
+  }
+
+  restart(say) {
+    this.step = 'find';
+    this.kept = [];
+    this.first = null;
+    return { step: 'find', say, progress: 0 };
+  }
+
+  async look(frame) {
+    const face = await findFace(frame, frame.width, frame.height);
+    // The face left the circle: start again, so a photo can't be swapped in halfway.
+    if (!face) return this.restart('find');
+    if (this.step === 'find') this.step = 'ahead';
     const turn = turnOf(face.points);
     const looking = Math.abs(turn) < AHEAD;
-    frame += 1;
-    // Every few frames the face must still be the same person, turned or not; ten looks ahead are plenty to average.
-    if ((looking && kept.length < 10) || frame % 6 === 0) {
-      const print = await printOf(video, face.points);
-      if (!first) first = print;
-      else if (alike(first, print) < SAME_FACE) {
-        step = 'find';
-        kept.length = 0;
-        first = null;
-        onStep('changed');
-        continue;
-      }
-      if (looking && kept.length < 10) kept.push(print);
+    const keeping = looking && this.kept.length < HOLD * 2;
+    this.frame += 1;
+    // Every few frames the face must still be the same person, turned or not.
+    if (keeping || this.frame % 6 === 0) {
+      const print = await printOf(frame, face.points);
+      if (!this.first) this.first = print;
+      else if (alike(this.first, print) < SAME_FACE) return this.restart('changed');
+      if (keeping) this.kept.push(print);
     }
-    const next = nextStep(step, turn);
-    if (next !== step) {
-      step = next;
-      onStep(step);
-      if (step === 'done') break;
-    }
+    this.step = nextStep(this.step, turn, this.kept.length);
+    const out = { step: this.step, say: this.step, progress: progressOf(this.step, turn, this.kept.length) };
+    if (this.step !== 'done') return out;
+    const sum = new Array(128).fill(0);
+    for (const p of this.kept) for (let i = 0; i < 128; i++) sum[i] += p[i];
+    return { ...out, print: unit(sum) };
   }
-  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-  const sum = new Array(128).fill(0);
-  for (const p of kept) for (let i = 0; i < 128; i++) sum[i] += p[i];
-  return unit(sum);
 }

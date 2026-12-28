@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mast · Face sign-in</title>
 <meta name="robots" content="noindex">
-<link rel="preload" href="yunet.onnx" as="fetch" crossorigin>
 <style>
   :root { --ink: #1D1D1F; --muted: #6E6E73; --line: #E5E5EA; --accent: #2F5A56; --ground: #FFFFFF; --well: #F2F2F7; }
   * { box-sizing: border-box; }
@@ -14,13 +13,21 @@
   main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; min-height: 100%; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); text-align: center; }
   h1 { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.5px; margin: 0; text-wrap: balance; max-width: 320px; }
   p { margin: 0; color: var(--muted); font-size: 15px; line-height: 20px; max-width: 320px; text-wrap: pretty; }
-  .ring { position: relative; width: min(72vw, 280px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--well); }
+  .stage { position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .ring { position: relative; width: min(64vw, 280px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--well); }
+  .arrow { width: 22px; height: 22px; color: var(--accent); opacity: 0; transition: opacity .25s ease; }
+  .arrow.on { opacity: 1; animation: nudge 1.1s ease-in-out infinite; }
+  #arrowL.on { --to: -6px; }
+  #arrowR.on { --to: 6px; }
+  @keyframes nudge { 50% { transform: translateX(var(--to)); } }
   .ring video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
   .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke-width: 5; }
   .ring .track { stroke: rgba(255, 255, 255, .55); }
-  .ring .done { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .4s ease; }
-  .say { font-size: 22px; line-height: 28px; font-weight: 600; min-height: 56px; max-width: 300px; text-wrap: balance; }
+  .ring .done { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .3s ease-out; }
+  .say { font-size: 22px; line-height: 28px; font-weight: 600; min-height: 56px; max-width: 300px; text-wrap: balance; transition: opacity .15s ease; }
+  .say.fading { opacity: 0; }
+  @media (prefers-reduced-motion: reduce) { .arrow.on { animation: none; } .ring .done, .say { transition: none; } }
   button { appearance: none; border: 0; border-radius: 14px; height: 54px; width: min(100%, 342px); background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   button:active { opacity: .7; }
   a { color: var(--accent); text-decoration: none; font-size: 15px; }
@@ -40,12 +47,16 @@
 </main>
 
 <main id="check" hidden>
-  <div class="ring">
-    <video id="video" playsinline muted autoplay></video>
-    <svg viewBox="0 0 100 100" aria-hidden="true">
-      <circle class="track" cx="50" cy="50" r="47.5" />
-      <circle class="done" id="progress" cx="50" cy="50" r="47.5" stroke-dasharray="298.45" stroke-dashoffset="298.45" />
-    </svg>
+  <div class="stage">
+    <svg class="arrow" id="arrowL" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <div class="ring">
+      <video id="video" playsinline muted autoplay></video>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="track" cx="50" cy="50" r="47.5" />
+        <circle class="done" id="progress" cx="50" cy="50" r="47.5" stroke-dasharray="298.45" stroke-dashoffset="298.45" />
+      </svg>
+    </div>
+    <svg class="arrow" id="arrowR" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
   </div>
   <div class="say" id="say" aria-live="polite">Getting ready</div>
 </main>
@@ -64,9 +75,8 @@
   <button id="again" type="button" hidden>Try again</button>
 </main>
 
-<script src="vendor/ort.wasm.min.js"></script>
 <script type="module">
-  import { loadModels, runCheck, SAY, STEPS } from './face-check.js';
+  import { SAY } from './face-check.js';
 
   const FACE = 'https://qnuezqnbcloksugbxbcb.supabase.co/functions/v1/face';
   const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFudWV6cW5iY2xva3N1Z2J4YmNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NDczNzgsImV4cCI6MjEwNjIyMzM3OH0.FHhOTaIbfsue2TFkZ0mn-hBa-6esMuVYZPjCST4i4ig';
@@ -82,8 +92,50 @@
   const show = (id) => ['ask', 'check', 'name', 'end'].forEach((x) => ($(x).hidden = x !== id));
 
   if (enroll) $('askTitle').textContent = 'Add your face';
-  globalThis.ort.env.wasm.numThreads = 1;
-  const models = loadModels(base);
+  // The face check works in its own thread (face-worker.js); it starts loading while the first screen shows.
+  const worker = new Worker(new URL('./face-worker.js', import.meta.url), { type: 'module' });
+  const models = new Promise((resolve, reject) => {
+    worker.addEventListener('message', ({ data }) => (data.type === 'ready' ? resolve() : data.type === 'failed' ? reject(new Error('failed')) : null));
+  });
+  models.catch(() => {});
+
+  /**
+   * Sends the camera's frames to the worker one at a time, the next as soon as it answers, and calls
+   * `onLook` with each answer. Resolves with the face print when the check is done.
+   */
+  function runCheck(video, onLook) {
+    return new Promise((resolve, reject) => {
+      const send = async () => {
+        const frame = await createImageBitmap(video).catch(() => null);
+        if (!frame) return void requestAnimationFrame(send);
+        worker.postMessage({ type: 'frame', frame }, [frame]);
+      };
+      const answer = ({ data }) => {
+        if (data.type === 'failed') {
+          worker.removeEventListener('message', answer);
+          return reject(new Error('failed'));
+        }
+        if (data.type !== 'look') return;
+        onLook(data);
+        if (data.step !== 'done') return void send();
+        worker.removeEventListener('message', answer);
+        resolve(data.print);
+      };
+      worker.addEventListener('message', answer);
+      worker.postMessage({ type: 'start' });
+      void send();
+    });
+  }
+
+  /** The words under the circle, faded across when they change. */
+  let said = '';
+  function say(text) {
+    if (text === said) return;
+    said = text;
+    const el = $('say');
+    el.classList.add('fading');
+    setTimeout(() => { el.textContent = said; el.classList.remove('fading'); }, 150);
+  }
 
   async function call(body) {
     const res = await fetch(FACE, { method: 'POST', headers: { 'content-type': 'application/json', apikey: ANON, authorization: `Bearer ${ANON}` }, body: JSON.stringify(body) });
@@ -113,6 +165,8 @@
 
   async function start() {
     show('check');
+    $('progress').style.strokeDashoffset = '298.45';
+    say(SAY.find);
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
@@ -130,17 +184,24 @@
     }
     const ring = $('progress');
     const total = 298.45;
+    let step = '';
     let print;
     try {
-      print = await runCheck(video, (step) => {
-        $('say').textContent = SAY[step];
-        const n = step === 'done' ? STEPS.length : Math.max(0, STEPS.indexOf(step));
-        ring.style.strokeDashoffset = String(total * (1 - n / STEPS.length));
+      print = await runCheck(video, (look) => {
+        say(SAY[look.say]);
+        ring.style.strokeDashoffset = String(total * (1 - look.progress));
+        // Which way to turn, on the side it is in the mirrored picture.
+        $('arrowL').classList.toggle('on', look.step === 'left');
+        $('arrowR').classList.toggle('on', look.step === 'right');
+        if (look.step !== step && step && look.step !== 'find') navigator.vibrate?.(12);
+        step = look.step;
       });
+    } catch {
+      return fail('Couldn’t load the face check. Check your connection.');
     } finally {
       stream.getTracks().forEach((t) => t.stop());
     }
-    $('say').textContent = 'Checking';
+    say('Checking');
     // Adding a face in the app hands the print back; from a computer's code it goes to Mast below.
     if (enroll && !handoff) {
       show('end');
