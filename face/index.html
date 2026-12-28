@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mast · Face sign-in</title>
+<meta name="robots" content="noindex">
+<link rel="preload" href="yunet.onnx" as="fetch" crossorigin>
+<style>
+  :root { --ink: #1D1D1F; --muted: #6E6E73; --line: #E5E5EA; --accent: #2F5A56; --ground: #FFFFFF; --well: #F2F2F7; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--ground); color: var(--ink); font: 17px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; min-height: 100%; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); text-align: center; }
+  h1 { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.5px; margin: 0; text-wrap: balance; max-width: 320px; }
+  p { margin: 0; color: var(--muted); font-size: 15px; line-height: 20px; max-width: 320px; text-wrap: pretty; }
+  .ring { position: relative; width: min(72vw, 280px); aspect-ratio: 1; border-radius: 50%; overflow: hidden; background: var(--well); }
+  .ring video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 5; }
+  .ring .track { stroke: rgba(255, 255, 255, .55); }
+  .ring .done { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .4s ease; }
+  .say { font-size: 22px; line-height: 28px; font-weight: 600; min-height: 56px; max-width: 300px; text-wrap: balance; }
+  button { appearance: none; border: 0; border-radius: 14px; height: 54px; width: min(100%, 342px); background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:active { opacity: .7; }
+  a { color: var(--accent); text-decoration: none; font-size: 15px; }
+  .tick { width: 72px; height: 72px; }
+  input { width: min(100%, 342px); height: 52px; border: 0; border-radius: 14px; background: var(--well); padding: 0 16px; font: inherit; color: var(--ink); text-align: center; outline: none; }
+  input:focus { box-shadow: 0 0 0 2px var(--accent); }
+  button:disabled { opacity: .3; cursor: default; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="ask">
+  <h1 id="askTitle">Sign in with your face</h1>
+  <p>Mast turns your face into a set of numbers to know it’s you. No photo is kept or sent.</p>
+  <button id="go" type="button">Continue</button>
+  <a href="https://usemastapp.com/privacy.html" target="_blank" rel="noopener">Privacy</a>
+</main>
+
+<main id="check" hidden>
+  <div class="ring">
+    <video id="video" playsinline muted autoplay></video>
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="track" cx="50" cy="50" r="47.5" />
+      <circle class="done" id="progress" cx="50" cy="50" r="47.5" stroke-dasharray="298.45" stroke-dashoffset="298.45" />
+    </svg>
+  </div>
+  <div class="say" id="say" aria-live="polite">Getting ready</div>
+</main>
+
+<main id="name" hidden>
+  <h1>What’s your first name?</h1>
+  <p>Your friends in Mast see it.</p>
+  <input id="nameBox" type="text" maxlength="40" autocomplete="given-name" autocapitalize="words" enterkeyhint="go" aria-label="First name">
+  <button id="nameGo" type="button" disabled>Continue</button>
+</main>
+
+<main id="end" hidden>
+  <svg class="tick" id="tick" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="36" fill="#2F5A56" /><path d="m22 37 9.5 9.5L51 27" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  <h1 id="endTitle">Done</h1>
+  <p id="endText" hidden></p>
+  <button id="again" type="button" hidden>Try again</button>
+</main>
+
+<script src="vendor/ort.wasm.min.js"></script>
+<script type="module">
+  import { loadModels, runCheck, SAY, STEPS } from './face-check.js';
+
+  const FACE = 'https://qnuezqnbcloksugbxbcb.supabase.co/functions/v1/face';
+  const ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFudWV6cW5iY2xva3N1Z2J4YmNiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NDczNzgsImV4cCI6MjEwNjIyMzM3OH0.FHhOTaIbfsue2TFkZ0mn-hBa-6esMuVYZPjCST4i4ig';
+  const q = new URLSearchParams(location.search);
+  // Who asked: the phone app (its browser sheet), the computer app (its own window), the admin
+  // page, or a computer with no camera that showed a code this phone scanned (?handoff=id).
+  const app = q.get('app');
+  const handoff = q.get('handoff');
+  // An account from before face sign-in adding its face: the print goes back to the app, which sends it signed in.
+  const enroll = q.get('enroll') === '1';
+  const base = new URL('.', location.href).href;
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => ['ask', 'check', 'name', 'end'].forEach((x) => ($(x).hidden = x !== id));
+
+  if (enroll) $('askTitle').textContent = 'Add your face';
+  globalThis.ort.env.wasm.numThreads = 1;
+  const models = loadModels(base);
+
+  async function call(body) {
+    const res = await fetch(FACE, { method: 'POST', headers: { 'content-type': 'application/json', apikey: ANON, authorization: `Bearer ${ANON}` }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(out.error || 'failed'), { code: out.error });
+    return out;
+  }
+
+  /**
+   * The sign-in back to whoever opened this page, only ever to Mast itself: the phone app's sheet
+   * (it waits for kushu://face), the computer app's window (face-preload.js), or the admin page here.
+   */
+  function hand(tokenHash) {
+    if (app === 'phone') location.replace(`kushu://face?token_hash=${encodeURIComponent(tokenHash)}`);
+    else if (app === 'desktop' && window.mastFace) window.mastFace.done({ token_hash: tokenHash });
+    else if (app === 'admin') location.replace(`../admin.html#token_hash=${encodeURIComponent(tokenHash)}`);
+  }
+
+  function fail(text) {
+    show('end');
+    $('tick').hidden = true;
+    $('endTitle').textContent = 'That didn’t work';
+    $('endText').textContent = text;
+    $('endText').hidden = false;
+    $('again').hidden = false;
+  }
+
+  async function start() {
+    show('check');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    } catch {
+      return fail('Allow the camera, then try again.');
+    }
+    const video = $('video');
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    try {
+      await models;
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      return fail('Couldn’t load the face check. Check your connection.');
+    }
+    const ring = $('progress');
+    const total = 298.45;
+    let print;
+    try {
+      print = await runCheck(video, (step) => {
+        $('say').textContent = SAY[step];
+        const n = step === 'done' ? STEPS.length : Math.max(0, STEPS.indexOf(step));
+        ring.style.strokeDashoffset = String(total * (1 - n / STEPS.length));
+      });
+    } finally {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    $('say').textContent = 'Checking';
+    // Adding a face in the app hands the print back; from a computer's code it goes to Mast below.
+    if (enroll && !handoff) {
+      show('end');
+      $('endTitle').textContent = 'Face added';
+      const list = print.map((n) => n.toFixed(6)).join(',');
+      if (app === 'phone') location.replace(`kushu://face?print=${list}`);
+      else if (app === 'desktop' && window.mastFace) window.mastFace.done({ print });
+      return;
+    }
+    await finish(print, null);
+  }
+
+  /** Sends the face; a new one is asked its first name, then sent again with it. */
+  async function finish(print, name) {
+    try {
+      const out = handoff
+        ? await call({ action: 'handoff-approve', id: handoff, print, name })
+        : await call({ action: 'scan', print, name });
+      if (out.new) {
+        show('name');
+        const box = $('nameBox');
+        box.focus();
+        box.oninput = () => { $('nameGo').disabled = !box.value.trim(); };
+        const go = () => { if (box.value.trim()) { $('nameGo').disabled = true; void finish(print, box.value.trim()); } };
+        $('nameGo').onclick = go;
+        box.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+        return;
+      }
+      show('end');
+      if (out.added) {
+        $('endTitle').textContent = 'Face added';
+        $('endText').textContent = 'You can go back to your computer.';
+        $('endText').hidden = false;
+      } else if (handoff) {
+        $('endTitle').textContent = 'You’re in on your computer';
+      } else {
+        $('endTitle').textContent = out.created ? 'Welcome to Mast' : 'Welcome back';
+        hand(out.token_hash);
+      }
+    } catch (err) {
+      if (err.code === 'taken') fail('This face is already on another Mast account.');
+      else if (err.code === 'unsure') fail('Mast couldn’t be sure it’s you. Try again in good light.');
+      else if (err.code === 'expired') fail('This code ran out. Make a new one on your computer.');
+      else fail('Couldn’t reach Mast. Check your connection.');
+    }
+  }
+
+  $('go').onclick = start;
+  $('again').onclick = () => { $('tick').hidden = false; $('endText').hidden = true; $('again').hidden = true; start(); };
+  // In the apps the consent was already given on their own screen: go straight to the camera.
+  if (q.get('consented') === '1') start();
+</script>
+</body>
+</html>
